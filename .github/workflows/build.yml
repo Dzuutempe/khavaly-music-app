@@ -1,0 +1,25 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.10.2" }
+      - name: Susun folder proyek
+        run: |
+          mkdir -p app/src/main/java/id/khavayz
+          mv *.java app/src/main/java/id/khavayz/
+          mv AndroidManifest.xml app/src/main/
+          mv app.gradle.kts app/build.gradle.kts
+          mkdir -p app/src/main/res/drawable app/src/main/res/mipmap-anydpi
+          mkdir -p app/src/main/res/drawable-nodpi
+          mv ic_launcher_background.xml app/src/main/res/drawable/
+          mv ic_launcher_foreground.png app/src/main/res/drawable-nodpi/
+          mv ic_launcher.xml app/src/main/res/mipmap-anydpi/
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: Khavaly-apk, path: app/build/outputs/apk/debug/*.apk }

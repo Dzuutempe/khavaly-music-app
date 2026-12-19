@@ -5,6 +5,8 @@ import android.app.Dialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.RenderEffect;
@@ -48,6 +50,8 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
@@ -73,11 +77,12 @@ import java.util.Calendar;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.Future;
 
 public class MainActivity extends ComponentActivity {
   private static final String[] TABS = {"home", "search", "lib", "me"};
-  private static final int NAV_H = Ui.Nav.H, MINI_H = 60, GAP = 11;
+  private static final int NAV_H = Ui.Nav.H, MINI_H = 60, GAP = 10;
 
   private Store store;
   private ExoPlayer player;
@@ -102,6 +107,10 @@ public class MainActivity extends ComponentActivity {
   private String lyrKey = "";
   private final List<TextView> lyViews = new ArrayList<>();
   private Runnable sleepR;
+  private SharedPreferences sp;
+  private long lyrOffset, lyrWaitUntil;
+  private boolean lyrPending;
+  private Ui.Icon hSync;
   private int colMid = 0xFF6B6446, colBot = 0xFF3D3A2A;
   private GradientDrawable pbg, fadeD;
 
@@ -133,9 +142,13 @@ public class MainActivity extends ComponentActivity {
   }
 
   private void refreshGlass() {
-    if (gp) return;
-    gp = true;
-    ui.postDelayed(() -> { gp = false; if (nav != null) { nav.invalidateGlass(); mini.invalidate(); } }, 40);
+    if (nav != null) { nav.invalidateGlass(); mini.invalidateGlass(); }
+  }
+
+  private void bars(boolean lightIcons) {
+    WindowInsetsControllerCompat c = WindowCompat.getInsetsController(getWindow(), root);
+    c.setAppearanceLightStatusBars(!lightIcons);
+    c.setAppearanceLightNavigationBars(!lightIcons);
   }
 
   private void img(ImageView iv, String url) {
@@ -149,7 +162,7 @@ public class MainActivity extends ComponentActivity {
   private ImageView cover(String url, float rDp) {
     ImageView iv = new ImageView(this);
     iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-    iv.setBackgroundColor(0xFF2C2C2E);
+    iv.setBackgroundColor(Ui.CARD2);
     if (rDp > 0) Ui.clip(iv, rDp);
     img(iv, url);
     return iv;
@@ -160,7 +173,12 @@ public class MainActivity extends ComponentActivity {
     Ui.D = getResources().getDisplayMetrics().density;
     DisplayMetrics dm = getResources().getDisplayMetrics();
     sw = dm.widthPixels; sh = dm.heightPixels;
-    EdgeToEdge.enable(this, SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT));
+    sp = getSharedPreferences("khavayz", 0);
+    int mode = sp.getInt("theme", 2);
+    boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    Ui.theme(mode == 2 || (mode == 0 && night));
+    SystemBarStyle sbs = Ui.DARK ? SystemBarStyle.dark(Color.TRANSPARENT) : SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT);
+    EdgeToEdge.enable(this, sbs, sbs);
     store = new Store(this);
     audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
     player = PlayerHolder.get(this);
@@ -168,6 +186,7 @@ public class MainActivity extends ComponentActivity {
     if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
     buildUi();
     setContentView(root);
+    bars(Ui.DARK);
     new MediaController.Builder(this, new SessionToken(this, new ComponentName(this, PlayerService.class))).buildAsync();
     player.addListener(new Player.Listener() {
       @Override public void onPlayerError(PlaybackException e) {
@@ -527,17 +546,53 @@ public class MainActivity extends ComponentActivity {
       st.addView(b, lay);
     }
     c.addView(st);
+    c.addView(label("Tampilan"));
+    c.addView(themeRow());
+    c.addView(label("Penyimpanan"));
     long bytes = 0;
     File[] fs = getFilesDir().listFiles();
     if (fs != null) for (File f : fs) bytes += f.length();
-    c.addView(info("Penyimpanan unduhan: " + (bytes / 1024 / 1024) + " MB"));
+    c.addView(info("Unduhan offline: " + (bytes / 1024 / 1024) + " MB"));
     c.addView(action("Hapus riwayat", () -> { store.put("Riwayat", new ArrayList<Song>()); toast("Riwayat dihapus"); renderMe(); }));
     c.addView(action("Hapus semua unduhan", () -> {
       File[] f2 = getFilesDir().listFiles();
       if (f2 != null) for (File f : f2) if (f.getName().endsWith(".audio") || f.getName().endsWith(".part")) f.delete();
       store.remove("Unduhan"); scanDownloads(); toast("Unduhan dihapus"); renderMe();
     }));
-    c.addView(info("Khavaly 0.4"));
+    c.addView(label("Tentang"));
+    c.addView(action("Info developer", () -> sheet("Khadama",
+        "Developer Khavaly.\n\nKhavaly 0.5 adalah pemutar musik minimalis dengan lirik tersinkron, unduhan offline, dan tampilan kaca buram.\n\nDibangun dengan Java, Media3 ExoPlayer, NewPipeExtractor, dan Glide. Lirik dari LRCLIB.",
+        new String[]{"Tutup"}, new Runnable[]{() -> { }})));
+    c.addView(info("Khavaly 0.5 · oleh Khadama"));
+  }
+
+  private TextView label(String s) {
+    TextView t = Ui.tv(this, s.toUpperCase(Locale.ROOT), 11, Ui.SUB, true);
+    t.setLetterSpacing(0.1f);
+    t.setPadding(dp(24), dp(22), dp(24), dp(4));
+    return t;
+  }
+
+  private View themeRow() {
+    LinearLayout r = new LinearLayout(this);
+    r.setBackground(card());
+    r.setPadding(dp(4), dp(4), dp(4), dp(4));
+    String[] n = {"Sistem", "Terang", "Gelap"};
+    int curMode = sp.getInt("theme", 2);
+    for (int i = 0; i < 3; i++) {
+      final int idx = i;
+      boolean on = i == curMode;
+      TextView t = Ui.tv(this, n[i], 13.5f, on ? Ui.BG : Ui.INK, true);
+      t.setGravity(Gravity.CENTER);
+      t.setPadding(0, dp(11), 0, dp(11));
+      if (on) t.setBackground(Ui.round(Ui.INK, 14, 0, 0));
+      t.setOnClickListener(v -> { sp.edit().putInt("theme", idx).apply(); recreate(); });
+      r.addView(t, lp(0, Ui.WRAP, 1));
+    }
+    LinearLayout.LayoutParams l = lp(Ui.MATCH, Ui.WRAP);
+    l.setMargins(dp(20), dp(6), dp(20), 0);
+    r.setLayoutParams(l);
+    return r;
   }
 
   private View action(String label, Runnable r) {
@@ -565,7 +620,7 @@ public class MainActivity extends ComponentActivity {
     t.setOrientation(LinearLayout.VERTICAL);
     mT = Ui.tv(this, "", 16, Ui.INK, true);
     mT.setSingleLine(); mT.setEllipsize(TextUtils.TruncateAt.END);
-    mA = Ui.tv(this, "", 13.5f, 0xD9FFFFFF, false);
+    mA = Ui.tv(this, "", 13.5f, Ui.SUB, false);
     mA.setSingleLine(); mA.setEllipsize(TextUtils.TruncateAt.END);
     mA.setPadding(0, dp(2), 0, 0);
     t.addView(mT); t.addView(mA);
@@ -638,10 +693,13 @@ public class MainActivity extends ComponentActivity {
     hA = Ui.tv(this, "", 15, 0xA6FFFFFF, false);
     hA.setSingleLine(); hA.setEllipsize(TextUtils.TruncateAt.END);
     hMore = more(v -> menu());
+    hSync = icon(Ui.CLOCK, false, 8, 0xCCFFFFFF);
+    hSync.setOnClickListener(v -> syncSheet());
     d.addView(hCover, new FrameLayout.LayoutParams(dp(60), dp(60)));
     d.addView(hT, new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP));
     d.addView(hA, new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP));
     d.addView(hMore, new FrameLayout.LayoutParams(dp(29), dp(29)));
+    d.addView(hSync, new FrameLayout.LayoutParams(dp(36), dp(36)));
 
     lyScroll = new ScrollView(this);
     lyScroll.setVerticalScrollBarEnabled(false);
@@ -707,7 +765,7 @@ public class MainActivity extends ComponentActivity {
     d.addView(bLy, new FrameLayout.LayoutParams(dp(46), dp(46)));
     d.addView(bOut, new FrameLayout.LayoutParams(dp(46), dp(46)));
     d.addView(bQ, new FrameLayout.LayoutParams(dp(46), dp(46)));
-    for (View v : new View[]{hCover, hT, hA, hMore, lyScroll}) { v.setAlpha(0f); v.setVisibility(View.INVISIBLE); }
+    for (View v : new View[]{hCover, hT, hA, hMore, hSync, lyScroll}) { v.setAlpha(0f); v.setVisibility(View.INVISIBLE); }
     return d;
   }
 
@@ -737,10 +795,11 @@ public class MainActivity extends ComponentActivity {
     box(pMore, W - m - dp(29), (int) (H * 0.592f) - dp(15), dp(29), dp(29));
     // mode lirik
     box(hCover, m, (int) (H * 0.105f), dp(60), dp(60));
-    int hw = W - m - dp(60) - dp(12) - m - dp(40);
+    int hw = W - m - dp(60) - dp(12) - m - dp(84);
     box(hT, m + dp(72), (int) (H * 0.128f) - dp(10), hw, dp(22));
     box(hA, m + dp(72), (int) (H * 0.152f) - dp(10), hw, dp(22));
     box(hMore, W - m - dp(29), (int) (H * 0.14f) - dp(15), dp(29), dp(29));
+    box(hSync, W - m - dp(29) - dp(42), (int) (H * 0.14f) - dp(18), dp(36), dp(36));
     int lt = (int) (H * 0.215f), lb = (int) (H * 0.64f);
     box(lyScroll, 0, lt, W, lb - lt);
     // bagian bawah (sama untuk kedua mode)
@@ -766,7 +825,7 @@ public class MainActivity extends ComponentActivity {
     lyricsMode = on;
     long dur = 380;
     View[] art = {pArt, fade, pT, pA, pMore};
-    View[] lyr2 = {hCover, hT, hA, hMore, lyScroll};
+    View[] lyr2 = {hCover, hT, hA, hMore, hSync, lyScroll};
     for (View v : art) { v.setVisibility(View.VISIBLE); v.animate().alpha(on ? 0f : 1f).setDuration(dur).withEndAction(() -> { for (View x : art) x.setVisibility(lyricsMode ? View.INVISIBLE : View.VISIBLE); }).start(); }
     for (View v : lyr2) { v.setVisibility(View.VISIBLE); v.animate().alpha(on ? 1f : 0f).setDuration(dur).withEndAction(() -> { for (View x : lyr2) x.setVisibility(lyricsMode ? View.VISIBLE : View.INVISIBLE); }).start(); }
     mesh.animate().alpha(on ? 1f : 0f).setDuration(dur).start();
@@ -777,6 +836,7 @@ public class MainActivity extends ComponentActivity {
 
   private void openPlayer() {
     if (cur == null) return;
+    bars(true);
     pv.setVisibility(View.VISIBLE);
     pv.setTranslationY(sh);
     pv.animate().translationY(0).setDuration(380).setInterpolator(new DecelerateInterpolator(2f)).start();
@@ -786,6 +846,7 @@ public class MainActivity extends ComponentActivity {
 
   private void closePlayer() {
     if (panelOpen) closePanel();
+    bars(Ui.DARK);
     pv.animate().translationY(sh).setDuration(300).withEndAction(() -> pv.setVisibility(View.GONE)).start();
     nav.animate().alpha(1).setDuration(260).start();
     mini.animate().alpha(1).setDuration(260).start();
@@ -796,7 +857,7 @@ public class MainActivity extends ComponentActivity {
 
   private void buildPanel() {
     panel = new FrameLayout(this);
-    panel.setBackgroundColor(0xFF121214);
+    panel.setBackgroundColor(Ui.BG);
     LinearLayout l = new LinearLayout(this);
     l.setOrientation(LinearLayout.VERTICAL);
     LinearLayout hd = new LinearLayout(this);
@@ -945,6 +1006,7 @@ public class MainActivity extends ComponentActivity {
     labels.add(dls.contains(s.id()) ? "Sudah diunduh" : "Unduh"); acts.add(() -> download(s));
     labels.add("Bagikan"); acts.add(() -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
         .putExtra(Intent.EXTRA_TEXT, s.title + " - " + s.artistClean() + "\n" + s.url), null)));
+    labels.add("Sinkronkan lirik…"); acts.add(this::syncSheet);
     labels.add("Timer tidur…"); acts.add(this::sleepSheet);
     for (String k : store.m.keySet()) {
       if (k.equals("Riwayat") || k.equals("Unduhan") || k.equals("Favorit")) continue;
@@ -973,7 +1035,7 @@ public class MainActivity extends ComponentActivity {
     l.setOrientation(LinearLayout.VERTICAL);
     float r = dp(26);
     GradientDrawable bg = new GradientDrawable();
-    bg.setColor(0xFA1C1C1E);
+    bg.setColor((Ui.CARD & 0x00FFFFFF) | 0xFA000000);
     bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
     l.setBackground(bg);
     l.setPadding(dp(24), dp(22), dp(24), Math.max(insetB, dp(12)) + dp(10));
@@ -1023,6 +1085,12 @@ public class MainActivity extends ComponentActivity {
     MediaItem m = player.getCurrentMediaItem();
     if (m == null) return;
     if (cur != null && cur.url.equals(m.mediaId)) return;
+    if (queue.isEmpty() && player.getMediaItemCount() > 0) {
+      for (int i = 0; i < player.getMediaItemCount(); i++) {
+        MediaItem mi = player.getMediaItemAt(i);
+        queue.add(new Song(mi.mediaId, String.valueOf(mi.mediaMetadata.title), String.valueOf(mi.mediaMetadata.artist), String.valueOf(mi.mediaMetadata.artworkUri)));
+      }
+    }
     Song s = null;
     for (Song q : queue) if (q.url.equals(m.mediaId)) { s = q; break; }
     if (s == null) s = new Song(m.mediaId, String.valueOf(m.mediaMetadata.title), String.valueOf(m.mediaMetadata.artist), String.valueOf(m.mediaMetadata.artworkUri));
@@ -1041,12 +1109,9 @@ public class MainActivity extends ComponentActivity {
     lyr = null;
     renderLyrics();
     if (panelOpen) renderQueue();
-    YT.POOL.execute(() -> {
-      List<YT.Line> l;
-      try { l = YT.lyrics(s); } catch (Exception e) { l = new ArrayList<>(); }
-      final List<YT.Line> fl = l;
-      runOnUiThread(() -> { if (cur != null && cur.url.equals(s.url)) { lyr = fl; renderLyrics(); } });
-    });
+    lyrOffset = sp.getLong("off_" + s.id(), 0);
+    lyrPending = true;
+    lyrWaitUntil = System.currentTimeMillis() + 6000;
     Glide.with(getApplicationContext()).asBitmap().load(s.art).override(200, 200).into(new CustomTarget<Bitmap>() {
       @Override public void onResourceReady(Bitmap b, Transition<? super Bitmap> t) { colorsFrom(b); }
       @Override public void onLoadCleared(Drawable d) { }
@@ -1054,6 +1119,73 @@ public class MainActivity extends ComponentActivity {
     int i = queue.indexOf(s);
     if (i >= 0) for (int k = i + 1; k < Math.min(queue.size(), i + 3); k++) if (!queue.get(k).offline(this)) YT.prefetch(queue.get(k).url);
     refreshGlass();
+  }
+
+  private void fetchLyrics(final Song s, final long durMs) {
+    YT.POOL.execute(() -> {
+      List<YT.Line> l;
+      try { l = YT.lyrics(s, durMs); } catch (Exception e) { l = new ArrayList<>(); }
+      final List<YT.Line> fl = l;
+      runOnUiThread(() -> { if (cur != null && cur.url.equals(s.url)) { lyr = fl; renderLyrics(); } });
+    });
+  }
+
+  private void setOffset(long ms) {
+    lyrOffset = Math.max(-15000, Math.min(15000, ms));
+    if (cur != null) sp.edit().putLong("off_" + cur.id(), lyrOffset).apply();
+    lyrIdx = -2; lyrKey = "";
+  }
+
+  private String offText() { return String.format(Locale.US, "%+.1f dtk", lyrOffset / 1000f).replace('.', ','); }
+
+  private void syncSheet() {
+    if (cur == null) return;
+    final Dialog d = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+    LinearLayout l = new LinearLayout(this);
+    l.setOrientation(LinearLayout.VERTICAL);
+    float r = dp(26);
+    GradientDrawable bg = new GradientDrawable();
+    bg.setColor((Ui.CARD & 0x00FFFFFF) | 0xF5000000);
+    bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+    l.setBackground(bg);
+    l.setPadding(dp(24), dp(22), dp(24), Math.max(insetB, dp(12)) + dp(14));
+    l.addView(Ui.tv(this, "Sinkronkan lirik", 17, Ui.INK, true));
+    TextView hint = Ui.tv(this, "Lirik muncul terlalu cepat? Tekan +. Terlalu lambat? Tekan −.", 12.5f, Ui.SUB, false);
+    hint.setPadding(0, dp(4), 0, dp(14));
+    l.addView(hint);
+    final TextView val = Ui.tv(this, offText(), 30, Ui.INK, true);
+    val.setGravity(Gravity.CENTER);
+    l.addView(val, lp(Ui.MATCH, Ui.WRAP));
+    LinearLayout row = new LinearLayout(this);
+    row.setPadding(0, dp(14), 0, dp(6));
+    String[] lab = {"−0,5", "−0,1", "+0,1", "+0,5"};
+    final long[] dl = {-500, -100, 100, 500};
+    for (int i = 0; i < 4; i++) {
+      final int idx = i;
+      TextView b = Ui.tv(this, lab[i], 15, Ui.INK, true);
+      b.setGravity(Gravity.CENTER);
+      b.setBackground(Ui.round(Ui.CARD2, 16, 0, 0));
+      b.setOnClickListener(v -> { setOffset(lyrOffset + dl[idx]); val.setText(offText()); });
+      Ui.press(b);
+      LinearLayout.LayoutParams p = lp(0, dp(48), 1);
+      p.setMargins(dp(4), 0, dp(4), 0);
+      row.addView(b, p);
+    }
+    l.addView(row);
+    TextView reset = Ui.tv(this, "Setel ulang", 14, Ui.SUB, true);
+    reset.setPadding(0, dp(12), 0, dp(4));
+    reset.setGravity(Gravity.CENTER);
+    reset.setOnClickListener(v -> { setOffset(0); val.setText(offText()); });
+    l.addView(reset, lp(Ui.MATCH, Ui.WRAP));
+    d.setContentView(l);
+    Window w = d.getWindow();
+    if (w != null) {
+      w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+      w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+      w.setGravity(Gravity.BOTTOM);
+      w.setDimAmount(0.05f);
+    }
+    d.show();
   }
 
   private static int tone(int c, float minV, float maxV) {
@@ -1100,9 +1232,6 @@ public class MainActivity extends ComponentActivity {
     });
     va.start();
     mesh.setColors(meshCols);
-    mini.tint = (mid & 0x00FFFFFF) | 0x40000000;
-    mini.rim = ColorUtils.blendARGB(mid, Color.WHITE, 0.55f);
-    mini.invalidate();
   }
 
   private static String fmt(long ms) {
@@ -1127,6 +1256,7 @@ public class MainActivity extends ComponentActivity {
     }
     if (buf != lastBuf) { lastBuf = buf; mA.setText(buf ? "Memuat…" : cur.artistClean()); }
     long pos = player.getCurrentPosition(), du = Math.max(0, player.getDuration());
+    if (lyrPending && (du > 0 || System.currentTimeMillis() > lyrWaitUntil)) { lyrPending = false; fetchLyrics(cur, du); }
     if (pv.getVisibility() == View.VISIBLE) {
       float fr = du > 0 ? Math.min(1f, (float) pos / du) : 0f;
       seek.setValue(fr);
@@ -1137,7 +1267,7 @@ public class MainActivity extends ComponentActivity {
       int mx = Math.max(1, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
       vol.setValue(audio.getStreamVolume(AudioManager.STREAM_MUSIC) / (float) mx);
       rwIc.setAlpha(player.hasPreviousMediaItem() || pos > 3000 ? 1f : .55f);
-      if (lyricsMode) updateLyrics(pos);
+      if (lyricsMode) updateLyrics(pos - lyrOffset);
     }
     if (panelOpen) {
       int rm = player.getRepeatMode();

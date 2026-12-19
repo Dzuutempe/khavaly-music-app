@@ -217,31 +217,41 @@ public final class YT {
     if (!part.renameTo(out)) throw new IOException("Gagal menyimpan berkas");
   }
 
-  public static List<Line> lyrics(Song s) throws Exception {
-    HttpUrl u = new HttpUrl.Builder().scheme("https").host("lrclib.net").addPathSegments("api/search")
-        .addQueryParameter("track_name", s.title).addQueryParameter("artist_name", s.artistClean()).build();
-    List<Line> out = new ArrayList<>();
+  private static JSONArray lrcSearch(HttpUrl u) throws Exception {
     try (Response rs = HTTP.newCall(new Request.Builder().url(u).build()).execute()) {
       ResponseBody b = rs.body();
-      if (b == null) return out;
-      JSONArray a = new JSONArray(b.string());
-      JSONObject hit = null;
-      for (int i = 0; i < a.length(); i++) {
-        JSONObject o = a.getJSONObject(i);
-        if (!o.isNull("syncedLyrics") && !o.optString("syncedLyrics").isEmpty()) { hit = o; break; }
-      }
-      if (hit == null && a.length() > 0) hit = a.getJSONObject(0);
-      if (hit == null) return out;
-      String synced = hit.isNull("syncedLyrics") ? "" : hit.optString("syncedLyrics");
-      if (synced.isEmpty()) {
-        for (String l : hit.optString("plainLyrics").split("\n")) out.add(new Line(-1, l));
-        return out;
-      }
-      Pattern re = Pattern.compile("\\[(\\d+):(\\d+(?:\\.\\d+)?)]\\s*(.*)");
-      for (String l : synced.split("\n")) {
-        Matcher m = re.matcher(l);
-        if (m.find()) out.add(new Line(Long.parseLong(m.group(1)) * 60000L + (long) (Double.parseDouble(m.group(2)) * 1000), m.group(3)));
-      }
+      return b == null ? new JSONArray() : new JSONArray(b.string());
+    }
+  }
+
+  /** Cari lirik di LRCLIB dan pilih versi yang durasinya paling dekat dengan lagu (menghindari lirik yang tidak sinkron). */
+  public static List<Line> lyrics(Song s, long durMs) throws Exception {
+    List<Line> out = new ArrayList<>();
+    JSONArray a = lrcSearch(new HttpUrl.Builder().scheme("https").host("lrclib.net").addPathSegments("api/search")
+        .addQueryParameter("track_name", s.title).addQueryParameter("artist_name", s.artistClean()).build());
+    if (a.length() == 0) {
+      a = lrcSearch(new HttpUrl.Builder().scheme("https").host("lrclib.net").addPathSegments("api/search")
+          .addQueryParameter("q", s.title + " " + s.artistClean()).build());
+    }
+    JSONObject best = null;
+    double bestScore = Double.MAX_VALUE;
+    for (int i = 0; i < a.length(); i++) {
+      JSONObject o = a.getJSONObject(i);
+      boolean synced = !o.isNull("syncedLyrics") && !o.optString("syncedLyrics").isEmpty();
+      double d = o.optDouble("duration", 0) * 1000;
+      double sc = (synced ? 0 : 1e7) + (durMs > 0 && d > 0 ? Math.abs(d - durMs) : 60000);
+      if (sc < bestScore) { bestScore = sc; best = o; }
+    }
+    if (best == null) return out;
+    String synced = best.isNull("syncedLyrics") ? "" : best.optString("syncedLyrics");
+    if (synced.isEmpty()) {
+      for (String l : best.optString("plainLyrics").split("\n")) out.add(new Line(-1, l));
+      return out;
+    }
+    Pattern re = Pattern.compile("\\[(\\d+):(\\d+(?:\\.\\d+)?)]\\s*(.*)");
+    for (String l : synced.split("\n")) {
+      Matcher m = re.matcher(l);
+      if (m.find()) out.add(new Line(Long.parseLong(m.group(1)) * 60000L + (long) (Double.parseDouble(m.group(2)) * 1000), m.group(3)));
     }
     return out;
   }

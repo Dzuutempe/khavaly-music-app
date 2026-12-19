@@ -1,6 +1,7 @@
 package id.khavayz;
 
 import android.animation.ValueAnimator;
+import android.animation.ArgbEvaluator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -11,9 +12,10 @@ import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RecordingCanvas;
 import android.graphics.RectF;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
-import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -22,6 +24,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewOutlineProvider;
+import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -37,9 +40,23 @@ public final class Ui {
   public static int dp(float v) { return Math.round(v * D); }
 
   public static final int MATCH = -1, WRAP = -2;
-  public static final int BG = 0xFF000000, CARD = 0xFF1C1C1E, CARD2 = 0xFF2C2C2E;
-  public static final int INK = 0xFFFFFFFF, SUB = 0xFF9B9CA2;
-  public static final int EGG = 0xFFA6DBC2, ACT = 0xFFA6DBC2;
+  public static boolean DARK = true;
+  public static int BG, CARD, CARD2, INK, SUB, ACT, GLASS_TINT, GLASS_RIM, HI, HI_PRESS;
+
+  /** Atur palet: gelap = hitam pekat, terang = abu sangat muda dengan kartu putih. Tanpa aksen warna. */
+  public static void theme(boolean dark) {
+    DARK = dark;
+    if (dark) {
+      BG = 0xFF000000; CARD = 0xFF1C1C1E; CARD2 = 0xFF2C2C2E; INK = 0xFFFFFFFF; SUB = 0xFF9B9CA2;
+      GLASS_TINT = 0x2EFFFFFF; GLASS_RIM = 0x24FFFFFF; HI = 0x2EFFFFFF; HI_PRESS = 0x4DFFFFFF;
+    } else {
+      BG = 0xFFF2F2F7; CARD = 0xFFFFFFFF; CARD2 = 0xFFE5E5EA; INK = 0xFF111113; SUB = 0xFF6E6E73;
+      GLASS_TINT = 0x8CFFFFFF; GLASS_RIM = 0x1A000000; HI = 0x14000000; HI_PRESS = 0x26000000;
+    }
+    ACT = INK;
+  }
+
+  static { theme(true); }
 
   public static final String HOME = "M 12 3.2 L 3 11 H 5.5 V 20 H 10 V 14.5 H 14 V 20 H 18.5 V 11 H 21 Z";
   public static final String SEARCH = "M 11 4 A 7 7 0 1 0 11 18 A 7 7 0 1 0 11 4 Z M 16 16 L 21 21";
@@ -62,6 +79,7 @@ public final class Ui {
   public static final String DOWN = "M 6 9 L 12 15 L 18 9";
   public static final String DL = "M 12 4 V 15 M 7 11 L 12 16 L 17 11 M 5 20 H 19";
   public static final String CHECK = "M 5 13 L 9 17 L 19 7";
+  public static final String CLOCK = "M 12 3 A 9 9 0 1 0 12 21 A 9 9 0 1 0 12 3 Z M 12 7 V 12 L 15.5 14";
 
   public static TextView tv(Context c, String s, float sp, int color, boolean bold) {
     TextView t = new TextView(c);
@@ -173,64 +191,15 @@ public final class Ui {
     }
   }
 
-  /**
-   * Liquid glass: isi `source` di belakang diburamkan ringan lalu dibiaskan lewat shader AGSL
-   * (bevel cembung, aberasi kromatik, fresnel, kilau tepi) — meniru parameter pustaka LiquidGlass.
-   */
+  /** Kaca buram flat: isi `source` di belakangnya diburamkan real time, lalu diberi tint tipis dan garis tepi halus. */
   public static class Glass extends FrameLayout {
     public View source;
-    public int tint = 0x33FFFFFF, rim = 0xFFFFFFFF;
-    public float blur = 4f, refr = 0.69f, chroma = 0.05f, edge = 0.28f, fresnel = 0.5f, spec = 0.35f;
+    public int tint = GLASS_TINT, rim = GLASS_RIM;
+    public float blur = 18f;
     private final float r;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rc = new RectF();
     private RenderNode node;
-    private boolean dirty = true;
-    private int lastRim;
-
-    private static final String AGSL =
-        "uniform shader content;\n"
-        + "uniform float2 size;\n"
-        + "uniform float radius;\n"
-        + "uniform float bevel;\n"
-        + "uniform float refr;\n"
-        + "uniform float chroma;\n"
-        + "uniform float edge;\n"
-        + "uniform float fres;\n"
-        + "uniform float spec;\n"
-        + "uniform float sat;\n"
-        + "float sdf(float2 p, float2 hb, float r) {\n"
-        + "  float2 q = abs(p) - hb + float2(r);\n"
-        + "  return min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0))) - r;\n"
-        + "}\n"
-        + "half4 main(float2 fc) {\n"
-        + "  float2 hb = size * 0.5;\n"
-        + "  float2 p = fc - hb;\n"
-        + "  float d = sdf(p, hb, radius);\n"
-        + "  float2 g = float2(sdf(p + float2(1.0, 0.0), hb, radius) - sdf(p - float2(1.0, 0.0), hb, radius),\n"
-        + "                    sdf(p + float2(0.0, 1.0), hb, radius) - sdf(p - float2(0.0, 1.0), hb, radius));\n"
-        + "  float2 n = g / max(length(g), 0.0001);\n"
-        + "  float depth = clamp(-d / bevel, 0.0, 1.0);\n"
-        + "  float k = 1.0 - depth;\n"
-        + "  float amt = refr * bevel * 0.6 * k * k;\n"
-        + "  float2 off = -n * amt;\n"
-        + "  float2 lo = float2(0.5);\n"
-        + "  float2 hi = size - float2(0.5);\n"
-        + "  half4 cr = content.eval(clamp(fc + off * (1.0 + chroma * 6.0), lo, hi));\n"
-        + "  half4 cg = content.eval(clamp(fc + off, lo, hi));\n"
-        + "  half4 cb = content.eval(clamp(fc + off * (1.0 - chroma * 6.0), lo, hi));\n"
-        + "  float3 col = float3(cr.r, cg.g, cb.b);\n"
-        + "  float lum = dot(col, float3(0.299, 0.587, 0.114));\n"
-        + "  col = mix(float3(lum), col, sat);\n"
-        + "  float rimk = pow(k, 5.0);\n"
-        + "  float2 L = normalize(float2(-0.55, -0.75));\n"
-        + "  float s1 = max(dot(n, L), 0.0);\n"
-        + "  float s2 = max(dot(n, -L), 0.0);\n"
-        + "  col += float3(rimk * edge);\n"
-        + "  col += float3(pow(s1, 4.0) * rimk * spec * 1.6 + pow(s2, 4.0) * rimk * spec * 0.7);\n"
-        + "  col += float3(fres * pow(k, 3.0) * 0.10);\n"
-        + "  return half4(half3(clamp(col, 0.0, 1.0)), 1.0);\n"
-        + "}\n";
 
     public Glass(Context c, View source, float radiusDp) {
       super(c);
@@ -242,64 +211,43 @@ public final class Ui {
         @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), r); }
       });
       stroke.setStyle(Paint.Style.STROKE);
-      stroke.setStrokeWidth(dp(1.3f));
+      stroke.setStrokeWidth(dp(1f));
     }
+
+    public void invalidateGlass() { invalidate(); }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
       super.onSizeChanged(w, h, ow, oh);
-      dirty = true;
-      lastRim = 0;
+      node = null;
       invalidateOutline();
-    }
-
-    private void updateRim() {
-      if (lastRim == rim) return;
-      lastRim = rim;
-      int low = (rim & 0x00FFFFFF) | 0x40000000;
-      stroke.setShader(new LinearGradient(0, 0, getWidth() * 0.6f, getHeight(), rim, low, Shader.TileMode.CLAMP));
     }
 
     @Override protected void onDraw(Canvas c) {
       int w = getWidth(), h = getHeight();
       rc.set(0, 0, w, h);
       if (Build.VERSION.SDK_INT >= 31 && source != null && c.isHardwareAccelerated()) {
-        blur(c, w, h);
+        blurDraw(c, w, h);
       } else {
-        fill.setColor(0xF0202022);
+        fill.setColor(DARK ? 0xF0202022 : 0xF2F4F4F8);
         c.drawRoundRect(rc, r, r, fill);
       }
       fill.setColor(tint);
       c.drawRoundRect(rc, r, r, fill);
-      updateRim();
+      stroke.setColor(rim);
       float s = stroke.getStrokeWidth() / 2f;
       rc.inset(s, s);
       c.drawRoundRect(rc, r - s, r - s, stroke);
     }
 
-    private RenderEffect effect(int w, int h) {
-      RenderEffect b = RenderEffect.createBlurEffect(dp(blur), dp(blur), Shader.TileMode.CLAMP);
-      if (Build.VERSION.SDK_INT >= 33) {
-        try {
-          RuntimeShader rs = new RuntimeShader(AGSL);
-          float m = Math.min(w, h) / 2f;
-          rs.setFloatUniform("size", (float) w, (float) h);
-          rs.setFloatUniform("radius", Math.min(r, m));
-          rs.setFloatUniform("bevel", Math.min(dp(18), m));
-          rs.setFloatUniform("refr", refr);
-          rs.setFloatUniform("chroma", chroma);
-          rs.setFloatUniform("edge", edge);
-          rs.setFloatUniform("fres", fresnel);
-          rs.setFloatUniform("spec", spec);
-          rs.setFloatUniform("sat", 1.3f);
-          return RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(rs, "content"), b);
-        } catch (Throwable ignored) { }
+    private void blurDraw(Canvas c, int w, int h) {
+      if (node == null) {
+        node = new RenderNode("glass");
+        ColorMatrix cm = new ColorMatrix();
+        cm.setSaturation(1.4f);
+        RenderEffect sat = RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(cm));
+        RenderEffect bl = RenderEffect.createBlurEffect(dp(blur), dp(blur), Shader.TileMode.CLAMP);
+        node.setRenderEffect(RenderEffect.createChainEffect(sat, bl));
       }
-      return b;
-    }
-
-    private void blur(Canvas c, int w, int h) {
-      if (node == null) node = new RenderNode("glass");
-      if (dirty) { node.setRenderEffect(effect(w, h)); dirty = false; }
       node.setPosition(0, 0, w, h);
       int[] a = new int[2], b = new int[2];
       getLocationInWindow(a);
@@ -313,136 +261,123 @@ public final class Ui {
   }
 
   /**
-   * Bar bawah ala iOS 26: lingkaran Beranda + pil menu lain, masing-masing kaca cair.
-   * Penanda hijau telur asin berpindah dengan efek cair (meregang lalu memantul).
+   * Bar bawah minimalis: satu kaca buram flat dengan 4 ikon. Penanda abu-abu netral bisa digeser
+   * dengan jari dan membesar saat ditekan (seperti tab bar iOS).
    */
-  public static class Nav extends FrameLayout {
+  public static class Nav extends Glass {
     public interface OnTab { void tab(int i); }
-    public static final int H = 61;
-    private final Glass circle, pill;
-    private final Icon homeIc;
-    private final Icon[] ic = new Icon[3];
-    private final TextView[] tx = new TextView[3];
+    public static final int H = 60;
+    private static final int N = 4;
+    private final Icon[] ic = new Icon[N];
     private final View hi;
+    private final GradientDrawable hiBg;
     private final OnTab cb;
-    private int sel = 0, hiW = 0;
-    private float homeT = 1f, hiA = 0f, hiX = 0f;
+    private int sel = 0;
+    private float seg = 0, hiX = 0;
     private ValueAnimator anim;
 
     public Nav(Context c, View source, OnTab cb) {
-      super(c);
+      super(c, source, H / 2f);
       this.cb = cb;
-      setClipChildren(false);
-      circle = new Glass(c, source, H / 2f);
-      addView(circle, new FrameLayout.LayoutParams(dp(H), dp(H), Gravity.START | Gravity.TOP));
-      homeIc = new Icon(c, HOME, true);
-      circle.addView(homeIc, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
-      circle.setOnClickListener(v -> select(0, true));
-      press(circle);
-
-      pill = new Glass(c, source, H / 2f);
-      FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(MATCH, dp(H), Gravity.TOP | Gravity.END);
-      pl.leftMargin = dp(H + 16);
-      addView(pill, pl);
       hi = new View(c);
-      pill.addView(hi, new FrameLayout.LayoutParams(0, 0));
+      hiBg = new GradientDrawable();
+      hiBg.setCornerRadius(dp(H));
+      hiBg.setColor(HI);
+      hi.setBackground(hiBg);
+      addView(hi, new FrameLayout.LayoutParams(0, 0));
       LinearLayout row = new LinearLayout(c);
-      pill.addView(row, new FrameLayout.LayoutParams(MATCH, MATCH));
-      String[] labels = {"Cari", "Pustaka", "Kamu"};
-      String[] paths = {SEARCH, NOTE, ME};
-      for (int i = 0; i < 3; i++) {
-        final int idx = i + 1;
-        LinearLayout t = new LinearLayout(c);
-        t.setOrientation(LinearLayout.VERTICAL);
-        t.setGravity(Gravity.CENTER);
-        ic[i] = new Icon(c, paths[i], false);
-        ic[i].stroke(2.1f);
-        t.addView(ic[i], new LinearLayout.LayoutParams(dp(25), dp(25)));
-        tx[i] = tv(c, labels[i], 10, 0xB3FFFFFF, true);
-        tx[i].setPadding(0, dp(3), 0, 0);
-        t.addView(tx[i], new LinearLayout.LayoutParams(WRAP, WRAP));
-        row.addView(t, new LinearLayout.LayoutParams(0, MATCH, 1));
-        t.setOnClickListener(v -> select(idx, true));
+      addView(row, new FrameLayout.LayoutParams(MATCH, MATCH));
+      String[] paths = {HOME, SEARCH, NOTE, ME};
+      boolean[] fills = {true, false, false, false};
+      String[] desc = {"Beranda", "Cari", "Pustaka", "Kamu"};
+      for (int i = 0; i < N; i++) {
+        FrameLayout cell = new FrameLayout(c);
+        ic[i] = new Icon(c, paths[i], fills[i]);
+        ic[i].stroke(fills[i] ? 2.0f : 2.1f);
+        cell.setContentDescription(desc[i]);
+        cell.addView(ic[i], new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+        row.addView(cell, new LinearLayout.LayoutParams(0, MATCH, 1));
       }
-      GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0x66C3EBD7, 0x4D8FD0B3});
-      g.setCornerRadius(dp(H));
-      g.setStroke(dp(1.2f), 0x99DDF5E9);
-      hi.setBackground(g);
-      hi.setAlpha(0f);
       style();
     }
 
-    public void invalidateGlass() { circle.invalidate(); pill.invalidate(); }
-
     private void style() {
-      homeIc.setColor(sel == 0 ? 0xFFEAFFF5 : 0xB3FFFFFF);
-      for (int i = 0; i < 3; i++) {
-        int col = sel == i + 1 ? 0xFFFFFFFF : 0xB3FFFFFF;
-        ic[i].setColor(col);
-        tx[i].setTextColor(col);
-      }
+      for (int i = 0; i < N; i++) ic[i].setColor(i == sel ? INK : SUB);
     }
 
-    public void select(int i, boolean notify) {
-      if (i != sel) {
-        int old = sel;
-        sel = i;
-        style();
-        move(old);
-      }
-      if (notify && cb != null) cb.tab(i);
-    }
+    private int pad() { return dp(5); }
 
     @Override protected void onLayout(boolean ch, int l, int t, int r, int b) {
       super.onLayout(ch, l, t, r, b);
-      int seg = pill.getWidth() / 3;
-      if (seg > 0 && seg != hiW) {
-        hiW = seg;
+      float s = (getWidth() - 2 * pad()) / (float) N;
+      if (s > 0 && s != seg) {
+        seg = s;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) hi.getLayoutParams();
-        lp.width = seg - dp(8);
+        lp.width = (int) seg;
         lp.height = dp(H - 10);
-        lp.leftMargin = dp(4);
+        lp.leftMargin = pad();
         lp.topMargin = dp(5);
         hi.setLayoutParams(lp);
-        hiX = Math.max(0, sel - 1) * seg;
+        hiX = sel * seg;
         hi.setTranslationX(hiX);
-        hiA = sel == 0 ? 0f : 1f;
-        hi.setAlpha(hiA);
-        applyHome();
       }
     }
 
-    private void applyHome() {
-      circle.tint = ColorUtils.blendARGB(0x33FFFFFF, 0x7AA6DBC2, homeT);
-      circle.rim = ColorUtils.blendARGB(0xFFFFFFFF, 0xFFBFEAD6, homeT);
-      circle.invalidate();
+    private int tabAt(float x) { return Math.max(0, Math.min(N - 1, (int) ((x - pad()) / Math.max(1f, seg)))); }
+
+    private void glideTo(float target, int ms, boolean overshoot) {
+      if (anim != null) anim.cancel();
+      final float from = hiX;
+      anim = ValueAnimator.ofFloat(0f, 1f);
+      anim.setDuration(ms);
+      anim.setInterpolator(overshoot ? new OvershootInterpolator(0.8f) : new DecelerateInterpolator(2f));
+      anim.addUpdateListener(a -> { hiX = from + (target - from) * (Float) a.getAnimatedValue(); hi.setTranslationX(hiX); });
+      anim.start();
     }
 
-    private void move(int old) {
-      if (hiW == 0) return;
-      final float fromX = hiX, toX = Math.max(0, sel - 1) * hiW;
-      final float fromA = hiA, toA = sel == 0 ? 0f : 1f;
-      final float fromH = homeT, toH = sel == 0 ? 1f : 0f;
-      final boolean jump = old == 0;
-      if (anim != null) anim.cancel();
-      anim = ValueAnimator.ofFloat(0f, 1f);
-      anim.setDuration(520);
-      anim.setInterpolator(new OvershootInterpolator(1.1f));
-      anim.addUpdateListener(a -> {
-        float t = (Float) a.getAnimatedValue();
-        float lin = Math.min(1f, a.getCurrentPlayTime() / 520f);
-        float st = (float) Math.sin(Math.PI * lin);
-        hiX = jump ? toX : fromX + (toX - fromX) * t;
-        hiA = fromA + (toA - fromA) * Math.min(1f, lin * 1.6f);
-        homeT = fromH + (toH - fromH) * Math.min(1f, lin * 1.4f);
-        hi.setTranslationX(hiX);
-        hi.setAlpha(hiA);
-        hi.setScaleX(1f + 0.16f * st);
-        hi.setScaleY(1f - 0.05f * st);
-        applyHome();
-        pill.invalidate();
-      });
-      anim.start();
+    private void grow(boolean on) {
+      hiBg.setColor(on ? HI_PRESS : HI);
+      hi.animate().scaleX(on ? 1.2f : 1f).scaleY(on ? 1.14f : 1f).setDuration(220).setInterpolator(new DecelerateInterpolator(2f)).start();
+    }
+
+    /** Pilih tab lewat kode (tanpa memanggil callback). */
+    public void select(int i, boolean notify) {
+      sel = i;
+      style();
+      if (seg > 0) glideTo(sel * seg, 380, true);
+      if (notify && cb != null) cb.tab(i);
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent e) {
+      if (seg <= 0) return super.onTouchEvent(e);
+      float x = e.getX();
+      float follow = Math.max(0, Math.min((N - 1) * seg, x - pad() - seg / 2f));
+      switch (e.getActionMasked()) {
+        case MotionEvent.ACTION_DOWN:
+          if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+          grow(true);
+          glideTo(follow, 170, false);
+          return true;
+        case MotionEvent.ACTION_MOVE:
+          if (anim != null) anim.cancel();
+          hiX = follow;
+          hi.setTranslationX(hiX);
+          return true;
+        case MotionEvent.ACTION_UP: {
+          int t = tabAt(x);
+          grow(false);
+          sel = t;
+          style();
+          glideTo(sel * seg, 420, true);
+          if (cb != null) cb.tab(t);
+          return true;
+        }
+        case MotionEvent.ACTION_CANCEL:
+          grow(false);
+          glideTo(sel * seg, 300, false);
+          return true;
+        default: return true;
+      }
     }
   }
 

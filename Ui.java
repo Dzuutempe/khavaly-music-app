@@ -10,12 +10,7 @@ import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
-import android.graphics.RecordingCanvas;
 import android.graphics.RectF;
-import android.graphics.ColorMatrix;
-import android.graphics.ColorMatrixColorFilter;
-import android.graphics.RenderEffect;
-import android.graphics.RenderNode;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -23,6 +18,7 @@ import android.os.Build;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
@@ -41,23 +37,27 @@ public final class Ui {
 
   public static final int MATCH = -1, WRAP = -2;
   public static boolean DARK = true;
-  public static int BG, CARD, CARD2, INK, SUB, ACT, GLASS_TINT, GLASS_RIM, HI, HI_PRESS;
+  public static int BG, CARD, CARD2, INK, SUB, ACT, GLASS_TINT, GLASS_RIM, HI, HI_PRESS, HI_RIM;
 
   /** Atur palet: gelap = hitam pekat, terang = abu sangat muda dengan kartu putih. Tanpa aksen warna. */
   public static void theme(boolean dark) {
     DARK = dark;
     if (dark) {
       BG = 0xFF000000; CARD = 0xFF1C1C1E; CARD2 = 0xFF2C2C2E; INK = 0xFFFFFFFF; SUB = 0xFF9B9CA2;
-      GLASS_TINT = 0x2EFFFFFF; GLASS_RIM = 0x24FFFFFF; HI = 0x2EFFFFFF; HI_PRESS = 0x4DFFFFFF;
+      GLASS_TINT = 0xA6262628; GLASS_RIM = 0x40FFFFFF; HI = 0x33FFFFFF; HI_PRESS = 0x4DFFFFFF; HI_RIM = 0x4DFFFFFF;
     } else {
       BG = 0xFFF2F2F7; CARD = 0xFFFFFFFF; CARD2 = 0xFFE5E5EA; INK = 0xFF111113; SUB = 0xFF6E6E73;
-      GLASS_TINT = 0x8CFFFFFF; GLASS_RIM = 0x1A000000; HI = 0x14000000; HI_PRESS = 0x26000000;
+      GLASS_TINT = 0xCCFFFFFF; GLASS_RIM = 0x24000000; HI = 0x14000000; HI_PRESS = 0x24000000; HI_RIM = 0x1F000000;
     }
     ACT = INK;
   }
 
   static { theme(true); }
 
+  public static final String HOME_O = "M 4 11 L 12 4 L 20 11 M 6 9.5 V 20 H 10 V 15 H 14 V 20 H 18 V 9.5";
+  public static final String EXPLORE = "M 12 3 A 9 9 0 1 0 12 21 A 9 9 0 1 0 12 3 Z M 15.6 8.4 L 13.6 13.6 L 8.4 15.6 L 10.4 10.4 Z";
+  public static final String LIB = "M 5 5 V 19 M 10 5 V 19 M 14.5 6 L 19.5 18.5";
+  public static final String SKIP = "M 17.5 5 V 19 M 5 5.5 V 18.5 L 14.5 12 Z";
   public static final String HOME = "M 12 3.2 L 3 11 H 5.5 V 20 H 10 V 14.5 H 14 V 20 H 18.5 V 11 H 21 Z";
   public static final String SEARCH = "M 11 4 A 7 7 0 1 0 11 18 A 7 7 0 1 0 11 4 Z M 16 16 L 21 21";
   public static final String NOTE = "M 9 18 V 5 L 20 3 V 16 M 9 18 A 3 3 0 1 1 3 18 A 3 3 0 1 1 9 18 M 20 16 A 3 3 0 1 1 14 16 A 3 3 0 1 1 20 16";
@@ -157,8 +157,10 @@ public final class Ui {
     private float v;
     private boolean drag;
     private L l;
+    private int trackC = 0x4DFFFFFF, fillC = 0xF0FFFFFF;
 
     public Slider(Context c) { super(c); }
+    public void setColors(int track, int fill) { trackC = track; fillC = fill; invalidate(); }
     public void setListener(L l) { this.l = l; }
     public boolean dragging() { return drag; }
     public void setValue(float x) { if (!drag) { v = Math.max(0, Math.min(1, x)); invalidate(); } }
@@ -166,9 +168,9 @@ public final class Ui {
     @Override protected void onDraw(Canvas c) {
       float cy = getHeight() / 2f, h = dp(drag ? 9 : 5), r = h / 2f, x1 = getWidth();
       p.setStyle(Paint.Style.FILL);
-      p.setColor(0x4DFFFFFF);
+      p.setColor(trackC);
       c.drawRoundRect(0, cy - r, x1, cy + r, r, r, p);
-      p.setColor(0xF0FFFFFF);
+      p.setColor(fillC);
       c.drawRoundRect(0, cy - r, Math.max(h, x1 * v), cy + r, r, r, p);
     }
 
@@ -191,19 +193,39 @@ public final class Ui {
     }
   }
 
-  /** Kaca buram flat: isi `source` di belakangnya diburamkan real time, lalu diberi tint tipis dan garis tepi halus. */
+  /** Panel datar semi-transparan (tanpa blur) dengan garis tepi tipis. */
   public static class Glass extends FrameLayout {
-    public View source;
     public int tint = GLASS_TINT, rim = GLASS_RIM;
-    public float blur = 18f;
     private final float r;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rc = new RectF();
-    private RenderNode node;
+    private boolean grad;
+    private int g1, g2, f1, f2, t1, t2;
+    private LinearGradient gShader;
+    private int gW, gc1, gc2;
+    private ValueAnimator gAnim;
+
+    /** Warnanya gradasi kiri-kanan (mengikuti cover lagu); berpindah halus saat lagu berganti. */
+    public void setGradient(int a, int b, boolean animate) {
+      if (!grad || !animate) {
+        grad = true; g1 = a; g2 = b; invalidate();
+        return;
+      }
+      f1 = g1; f2 = g2; t1 = a; t2 = b;
+      if (gAnim != null) gAnim.cancel();
+      gAnim = ValueAnimator.ofFloat(0f, 1f);
+      gAnim.setDuration(600);
+      gAnim.addUpdateListener(x -> {
+        float f = x.getAnimatedFraction();
+        g1 = ColorUtils.blendARGB(f1, t1, f);
+        g2 = ColorUtils.blendARGB(f2, t2, f);
+        invalidate();
+      });
+      gAnim.start();
+    }
 
     public Glass(Context c, View source, float radiusDp) {
       super(c);
-      this.source = source;
       r = dp(radiusDp);
       setWillNotDraw(false);
       setClipToOutline(true);
@@ -211,64 +233,45 @@ public final class Ui {
         @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), r); }
       });
       stroke.setStyle(Paint.Style.STROKE);
-      stroke.setStrokeWidth(dp(1f));
+      stroke.setStrokeWidth(dp(1.2f));
     }
 
     public void invalidateGlass() { invalidate(); }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
       super.onSizeChanged(w, h, ow, oh);
-      node = null;
       invalidateOutline();
     }
 
     @Override protected void onDraw(Canvas c) {
-      int w = getWidth(), h = getHeight();
-      rc.set(0, 0, w, h);
-      if (Build.VERSION.SDK_INT >= 31 && source != null && c.isHardwareAccelerated()) {
-        blurDraw(c, w, h);
+      rc.set(0, 0, getWidth(), getHeight());
+      if (grad) {
+        if (gShader == null || gW != getWidth() || gc1 != g1 || gc2 != g2) {
+          gShader = new LinearGradient(0, 0, getWidth(), 0, g1, g2, Shader.TileMode.CLAMP);
+          gW = getWidth(); gc1 = g1; gc2 = g2;
+        }
+        fill.setShader(gShader);
+        fill.setColor(0xFFFFFFFF);
+        c.drawRoundRect(rc, r, r, fill);
+        fill.setShader(null);
       } else {
-        fill.setColor(DARK ? 0xF0202022 : 0xF2F4F4F8);
+        fill.setColor(tint);
         c.drawRoundRect(rc, r, r, fill);
       }
-      fill.setColor(tint);
-      c.drawRoundRect(rc, r, r, fill);
       stroke.setColor(rim);
       float s = stroke.getStrokeWidth() / 2f;
       rc.inset(s, s);
       c.drawRoundRect(rc, r - s, r - s, stroke);
     }
-
-    private void blurDraw(Canvas c, int w, int h) {
-      if (node == null) {
-        node = new RenderNode("glass");
-        ColorMatrix cm = new ColorMatrix();
-        cm.setSaturation(1.4f);
-        RenderEffect sat = RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(cm));
-        RenderEffect bl = RenderEffect.createBlurEffect(dp(blur), dp(blur), Shader.TileMode.CLAMP);
-        node.setRenderEffect(RenderEffect.createChainEffect(sat, bl));
-      }
-      node.setPosition(0, 0, w, h);
-      int[] a = new int[2], b = new int[2];
-      getLocationInWindow(a);
-      source.getLocationInWindow(b);
-      RecordingCanvas rec = node.beginRecording(w, h);
-      rec.translate(b[0] - a[0], b[1] - a[1]);
-      source.draw(rec);
-      node.endRecording();
-      c.drawRenderNode(node);
-    }
   }
 
-  /**
-   * Bar bawah minimalis: satu kaca buram flat dengan 4 ikon. Penanda abu-abu netral bisa digeser
-   * dengan jari dan membesar saat ditekan (seperti tab bar iOS).
-   */
+  /** Bar 4 tab (ikon + label) dengan "lensa" di tab aktif yang bisa digeser dan membesar saat ditekan. */
   public static class Nav extends Glass {
     public interface OnTab { void tab(int i); }
-    public static final int H = 60;
+    public static final int H = 62;
     private static final int N = 4;
     private final Icon[] ic = new Icon[N];
+    private final TextView[] tx = new TextView[N];
     private final View hi;
     private final GradientDrawable hiBg;
     private final OnTab cb;
@@ -276,36 +279,40 @@ public final class Ui {
     private float seg = 0, hiX = 0;
     private ValueAnimator anim;
 
-    public Nav(Context c, View source, OnTab cb) {
-      super(c, source, H / 2f);
+    public Nav(Context c, OnTab cb) {
+      super(c, null, H / 2f);
       this.cb = cb;
       hi = new View(c);
       hiBg = new GradientDrawable();
       hiBg.setCornerRadius(dp(H));
       hiBg.setColor(HI);
+      hiBg.setStroke(dp(1f), HI_RIM);
       hi.setBackground(hiBg);
       addView(hi, new FrameLayout.LayoutParams(0, 0));
       LinearLayout row = new LinearLayout(c);
       addView(row, new FrameLayout.LayoutParams(MATCH, MATCH));
-      String[] paths = {HOME, SEARCH, NOTE, ME};
-      boolean[] fills = {true, false, false, false};
-      String[] desc = {"Beranda", "Cari", "Pustaka", "Kamu"};
+      String[] paths = {HOME_O, EXPLORE, SEARCH, LIB};
+      String[] labels = {"Beranda", "Jelajah", "Cari", "Pustaka"};
       for (int i = 0; i < N; i++) {
-        FrameLayout cell = new FrameLayout(c);
-        ic[i] = new Icon(c, paths[i], fills[i]);
-        ic[i].stroke(fills[i] ? 2.0f : 2.1f);
-        cell.setContentDescription(desc[i]);
-        cell.addView(ic[i], new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+        LinearLayout cell = new LinearLayout(c);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER);
+        ic[i] = new Icon(c, paths[i], false);
+        ic[i].stroke(1.9f);
+        cell.addView(ic[i], new LinearLayout.LayoutParams(dp(25), dp(25)));
+        tx[i] = tv(c, labels[i], 10.5f, SUB, true);
+        tx[i].setPadding(0, dp(3), 0, 0);
+        cell.addView(tx[i], new LinearLayout.LayoutParams(WRAP, WRAP));
         row.addView(cell, new LinearLayout.LayoutParams(0, MATCH, 1));
       }
       style();
     }
 
     private void style() {
-      for (int i = 0; i < N; i++) ic[i].setColor(i == sel ? INK : SUB);
+      for (int i = 0; i < N; i++) { int col = i == sel ? INK : SUB; ic[i].setColor(col); tx[i].setTextColor(col); }
     }
 
-    private int pad() { return dp(5); }
+    private int pad() { return dp(4); }
 
     @Override protected void onLayout(boolean ch, int l, int t, int r, int b) {
       super.onLayout(ch, l, t, r, b);
@@ -314,12 +321,13 @@ public final class Ui {
         seg = s;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) hi.getLayoutParams();
         lp.width = (int) seg;
-        lp.height = dp(H - 10);
+        lp.height = dp(H - 7);
         lp.leftMargin = pad();
-        lp.topMargin = dp(5);
+        lp.topMargin = dp(3.5f);
         hi.setLayoutParams(lp);
-        hiX = sel * seg;
+        hiX = Math.max(0, sel) * seg;
         hi.setTranslationX(hiX);
+        hi.setAlpha(sel < 0 ? 0f : 1f);
       }
     }
 
@@ -337,15 +345,18 @@ public final class Ui {
 
     private void grow(boolean on) {
       hiBg.setColor(on ? HI_PRESS : HI);
-      hi.animate().scaleX(on ? 1.2f : 1f).scaleY(on ? 1.14f : 1f).setDuration(220).setInterpolator(new DecelerateInterpolator(2f)).start();
+      hi.animate().scaleX(on ? 1.18f : 1f).scaleY(on ? 1.1f : 1f).setDuration(220).setInterpolator(new DecelerateInterpolator(2f)).start();
     }
 
-    /** Pilih tab lewat kode (tanpa memanggil callback). */
+    /** Pilih tab lewat kode; -1 = tidak ada tab yang aktif (mis. halaman Kamu). */
     public void select(int i, boolean notify) {
       sel = i;
       style();
-      if (seg > 0) glideTo(sel * seg, 380, true);
-      if (notify && cb != null) cb.tab(i);
+      if (seg > 0) {
+        if (i < 0) hi.animate().alpha(0f).setDuration(200).start();
+        else { hi.animate().alpha(1f).setDuration(200).start(); glideTo(i * seg, 380, true); }
+      }
+      if (notify && cb != null && i >= 0) cb.tab(i);
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
@@ -355,6 +366,7 @@ public final class Ui {
       switch (e.getActionMasked()) {
         case MotionEvent.ACTION_DOWN:
           if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+          hi.setAlpha(1f);
           grow(true);
           glideTo(follow, 170, false);
           return true;
@@ -374,10 +386,110 @@ public final class Ui {
         }
         case MotionEvent.ACTION_CANCEL:
           grow(false);
-          glideTo(sel * seg, 300, false);
+          glideTo(Math.max(0, sel) * seg, 300, false);
+          hi.setAlpha(sel < 0 ? 0f : 1f);
           return true;
         default: return true;
       }
+    }
+  }
+
+  /**
+   * Bar bawah: mini player (pil) di atas bar tab. Saat konten digulir ke bawah berubah menjadi
+   * mode ringkas: lingkaran Beranda + mini player dalam satu baris. Tidak ada blur.
+   */
+  public static class BottomBar extends FrameLayout {
+    public static final int NAV_H = Nav.H, MINI_H = 63, MINI_C = 57, GAP = 11, CIRCLE = 57;
+    public final Nav nav;
+    public final Glass mini, home;
+    private View cover;
+    private boolean compact, miniShown;
+    private float t = 0f, accum = 0f;
+    private ValueAnimator anim;
+
+    public BottomBar(Context c, Nav.OnTab cb) {
+      super(c);
+      setClipChildren(false);
+      mini = new Glass(c, null, MINI_H / 2f);
+      addView(mini, new FrameLayout.LayoutParams(MATCH, dp(MINI_H), Gravity.TOP | Gravity.START));
+      nav = new Nav(c, cb);
+      addView(nav, new FrameLayout.LayoutParams(MATCH, dp(NAV_H), Gravity.BOTTOM));
+      home = new Glass(c, null, CIRCLE / 2f);
+      Icon hi = new Icon(c, HOME_O, false);
+      hi.stroke(1.9f);
+      hi.setColor(INK);
+      home.addView(hi, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+      addView(home, new FrameLayout.LayoutParams(dp(CIRCLE), dp(CIRCLE), Gravity.BOTTOM | Gravity.START));
+      home.setVisibility(GONE);
+      home.setOnClickListener(v -> setCompact(false));
+      mini.setVisibility(GONE);
+    }
+
+    public void setCover(View v) { cover = v; apply(t); }
+
+    public int totalHeight() { return dp(NAV_H + (miniShown ? GAP + MINI_H : 0)); }
+
+    public void setMiniShown(boolean s) {
+      if (s == miniShown) return;
+      miniShown = s;
+      if (!s) { compact = false; t = 0f; }
+      mini.setVisibility(s ? VISIBLE : GONE);
+      ViewGroup.LayoutParams lp = getLayoutParams();
+      if (lp != null) { lp.height = totalHeight(); setLayoutParams(lp); }
+      apply(t);
+    }
+
+    public boolean isCompact() { return compact; }
+
+    public void setCompact(boolean c) {
+      if (c == compact || (c && !miniShown)) return;
+      compact = c;
+      if (anim != null) anim.cancel();
+      final float from = t, to = c ? 1f : 0f;
+      anim = ValueAnimator.ofFloat(0f, 1f);
+      anim.setDuration(320);
+      anim.setInterpolator(new DecelerateInterpolator(2f));
+      anim.addUpdateListener(a -> { t = from + (to - from) * (Float) a.getAnimatedValue(); apply(t); });
+      anim.start();
+    }
+
+    /** Dipanggil saat konten digulir: gulir ke bawah = ringkas, ke atas = bentang. */
+    public void onScroll(int y, int oy) {
+      if (!miniShown) return;
+      int dy = y - oy;
+      if (dy == 0) return;
+      if ((dy > 0) != (accum > 0)) accum = dy; else accum += dy;
+      if (accum > dp(28)) { setCompact(true); accum = 0; }
+      else if (accum < -dp(14) || y <= dp(8)) { setCompact(false); accum = 0; }
+    }
+
+    @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+      super.onSizeChanged(w, h, ow, oh);
+      apply(t);
+    }
+
+    private static float lerp(float a, float b, float f) { return a + (b - a) * f; }
+
+    private void apply(float f) {
+      int W = getWidth(), H = getHeight() > 0 ? getHeight() : totalHeight();
+      if (W <= 0) return;
+      FrameLayout.LayoutParams m = (FrameLayout.LayoutParams) mini.getLayoutParams();
+      int ml = Math.round(lerp(0, dp(CIRCLE + 9), f));
+      m.leftMargin = ml;
+      m.width = W - ml;
+      m.height = Math.round(lerp(dp(MINI_H), dp(MINI_C), f));
+      m.topMargin = Math.round(lerp(0, H - dp(MINI_C), f));
+      mini.setLayoutParams(m);
+      if (cover != null && cover.getLayoutParams() != null) {
+        ViewGroup.LayoutParams cp = cover.getLayoutParams();
+        int cs = dp(lerp(51, 41, f));
+        if (cp.width != cs) { cp.width = cs; cp.height = cs; cover.setLayoutParams(cp); }
+      }
+      nav.setAlpha(1f - f);
+      nav.setTranslationY(dp(12) * f);
+      nav.setVisibility(f >= 0.98f ? INVISIBLE : VISIBLE);
+      home.setAlpha(f);
+      home.setVisibility(f <= 0.02f ? GONE : VISIBLE);
     }
   }
 

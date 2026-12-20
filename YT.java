@@ -1,6 +1,7 @@
 package id.khavayz;
 
 import android.content.Context;
+import android.icu.text.Transliterator;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -11,6 +12,8 @@ import org.json.JSONObject;
 import org.schabi.newpipe.extractor.Image;
 import org.schabi.newpipe.extractor.InfoItem;
 import org.schabi.newpipe.extractor.MediaFormat;
+import org.schabi.newpipe.extractor.playlist.PlaylistExtractor;
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem;
 import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.extractor.search.SearchExtractor;
 import org.schabi.newpipe.extractor.stream.AudioStream;
@@ -44,6 +47,8 @@ public final class YT {
       .connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS)
       .retryOnConnectionFailure(true).build();
   public static final ExecutorService POOL = Executors.newFixedThreadPool(4);
+  public static final ExecutorService DL = Executors.newFixedThreadPool(2);
+  public static final ExecutorService TR = Executors.newFixedThreadPool(3);
 
   public static volatile List<Song> homeRecs = new ArrayList<>();
   public static volatile Runnable onHome;
@@ -51,6 +56,7 @@ public final class YT {
   public static class Entry { public String url, label; public long exp; }
   public static class Line { public final long t; public final String s; public Line(long t, String s) { this.t = t; this.s = s; } }
   public interface Prog { void p(int pct); }
+  public static class Album { public String name, url, art, artist; }
 
   private static final ConcurrentHashMap<String, Entry> cache = new ConcurrentHashMap<>();
   private static final ConcurrentHashMap<String, FutureTask<Entry>> inflight = new ConcurrentHashMap<>();
@@ -254,6 +260,109 @@ public final class YT {
       if (m.find()) out.add(new Line(Long.parseLong(m.group(1)) * 60000L + (long) (Double.parseDouble(m.group(2)) * 1000), m.group(3)));
     }
     return out;
+  }
+
+  /* ===== saran ketik, radio, artis/album, terjemahan, romanisasi ===== */
+
+  public static List<String> suggest(String q) throws Exception {
+    return ServiceList.YouTube.getSuggestionExtractor().suggestionList(q);
+  }
+
+  private static void addStreams(List<Song> out, List<? extends InfoItem> items, String fallbackArt) {
+    for (InfoItem it : items) {
+      if (!(it instanceof StreamInfoItem)) continue;
+      StreamInfoItem s = (StreamInfoItem) it;
+      List<Image> th = s.getThumbnails();
+      String art = th.isEmpty() ? fallbackArt : bigArt(th.get(th.size() - 1).getUrl());
+      out.add(new Song(s.getUrl(), s.getName(), s.getUploaderName(), art));
+    }
+  }
+
+  /** Lagu mirip untuk radio otomatis: mix YouTube dari lagu awal; cadangan: pencarian mix artis. */
+  public static List<Song> radio(Song seed) throws Exception {
+    List<Song> out = new ArrayList<>();
+    try {
+      String id = seed.id();
+      PlaylistExtractor ex = ServiceList.YouTube.getPlaylistExtractor("https://www.youtube.com/watch?v=" + id + "&list=RD" + id);
+      ex.fetchPage();
+      addStreams(out, ex.getInitialPage().getItems(), seed.art);
+    } catch (Exception ignored) { }
+    if (out.size() < 3) out.addAll(search(seed.artistClean() + " mix"));
+    return out;
+  }
+
+  public static List<Album> albums(String artist) throws Exception {
+    SearchExtractor ex = ServiceList.YouTube.getSearchExtractor(artist, Collections.singletonList("music_albums"), "");
+    ex.fetchPage();
+    List<Album> out = new ArrayList<>();
+    for (InfoItem it : ex.getInitialPage().getItems()) {
+      if (!(it instanceof PlaylistInfoItem)) continue;
+      PlaylistInfoItem p = (PlaylistInfoItem) it;
+      Album a = new Album();
+      a.name = p.getName();
+      a.url = p.getUrl();
+      a.artist = p.getUploaderName() == null ? artist : p.getUploaderName();
+      List<Image> th = p.getThumbnails();
+      a.art = th.isEmpty() ? "" : bigArt(th.get(th.size() - 1).getUrl());
+      out.add(a);
+    }
+    return out;
+  }
+
+  public static List<Album> playlists(String q) throws Exception { return albumsBy(q, "music_playlists"); }
+  public static List<Album> newAlbums(String q) throws Exception { return albumsBy(q, "music_albums"); }
+
+  private static List<Album> albumsBy(String q, String filter) throws Exception {
+    SearchExtractor ex = ServiceList.YouTube.getSearchExtractor(q, Collections.singletonList(filter), "");
+    ex.fetchPage();
+    List<Album> out = new ArrayList<>();
+    for (InfoItem it : ex.getInitialPage().getItems()) {
+      if (!(it instanceof PlaylistInfoItem)) continue;
+      PlaylistInfoItem p = (PlaylistInfoItem) it;
+      Album a = new Album();
+      a.name = p.getName();
+      a.url = p.getUrl();
+      a.artist = p.getUploaderName() == null ? "" : p.getUploaderName();
+      List<Image> th = p.getThumbnails();
+      a.art = th.isEmpty() ? "" : bigArt(th.get(th.size() - 1).getUrl());
+      out.add(a);
+    }
+    return out;
+  }
+
+  public static List<Song> playlistSongs(String url, String fallbackArt) throws Exception {
+    PlaylistExtractor ex = ServiceList.YouTube.getPlaylistExtractor(url);
+    ex.fetchPage();
+    List<Song> out = new ArrayList<>();
+    addStreams(out, ex.getInitialPage().getItems(), fallbackArt);
+    return out;
+  }
+
+  /** Terjemahan lewat endpoint publik Google Translate (tanpa kunci). */
+  public static String translate(String text, String lang) throws Exception {
+    HttpUrl u = new HttpUrl.Builder().scheme("https").host("translate.googleapis.com").addPathSegments("translate_a/single")
+        .addQueryParameter("client", "gtx").addQueryParameter("sl", "auto").addQueryParameter("tl", lang)
+        .addQueryParameter("dt", "t").addQueryParameter("q", text).build();
+    try (Response rs = HTTP.newCall(new Request.Builder().url(u).header("User-Agent", UA).build()).execute()) {
+      ResponseBody b = rs.body();
+      if (b == null || !rs.isSuccessful()) throw new IOException("Terjemahan gagal");
+      JSONArray seg = new JSONArray(b.string()).getJSONArray(0);
+      StringBuilder sb = new StringBuilder();
+      for (int i = 0; i < seg.length(); i++) sb.append(seg.getJSONArray(i).optString(0));
+      return sb.toString().trim();
+    }
+  }
+
+  private static Transliterator tr;
+
+  /** Romanisasi (Hangul, Kirilik, Yunani, Hiragana/Katakana, dll.). Kanji Jepang dibaca ala pinyin. */
+  public static synchronized String roman(String s) {
+    try {
+      if (tr == null) tr = Transliterator.getInstance("Any-Latin; Latin-ASCII");
+      return tr.transliterate(s);
+    } catch (Throwable t) {
+      return s;
+    }
   }
 
   /** CSV Exportify -> daftar "judul artis". */

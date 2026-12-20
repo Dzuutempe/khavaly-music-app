@@ -139,6 +139,8 @@ public class MainActivity extends ComponentActivity {
   private final ArrayList<Runnable> dstack = new ArrayList<>();
   private final HashMap<String, List<Song>> artSongs = new HashMap<>(), albSongs = new HashMap<>();
   private final HashMap<String, List<YT.Album>> artAlbums = new HashMap<>();
+  private final HashMap<String, List<Song>> secSongs = new HashMap<>();
+  private final HashMap<String, List<YT.Album>> secAlb = new HashMap<>();
   private final HashMap<String, List<String>> trCache = new HashMap<>();
   private List<String> roms, trs;
   private int colMid = 0xFF6B6446, colBot = 0xFF3D3A2A;

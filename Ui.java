@@ -10,7 +10,12 @@ import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
+import android.graphics.RecordingCanvas;
 import android.graphics.RectF;
+import android.graphics.RenderEffect;
+import android.graphics.RenderNode;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -44,10 +49,10 @@ public final class Ui {
     DARK = dark;
     if (dark) {
       BG = 0xFF000000; CARD = 0xFF1C1C1E; CARD2 = 0xFF2C2C2E; INK = 0xFFFFFFFF; SUB = 0xFF9B9CA2;
-      GLASS_TINT = 0xA6262628; GLASS_RIM = 0x40FFFFFF; HI = 0x33FFFFFF; HI_PRESS = 0x4DFFFFFF; HI_RIM = 0x4DFFFFFF;
+      GLASS_TINT = 0x40202024; GLASS_RIM = 0x80FFFFFF; HI = 0x33FFFFFF; HI_PRESS = 0x4DFFFFFF; HI_RIM = 0x4DFFFFFF;
     } else {
       BG = 0xFFF2F2F7; CARD = 0xFFFFFFFF; CARD2 = 0xFFE5E5EA; INK = 0xFF111113; SUB = 0xFF6E6E73;
-      GLASS_TINT = 0xCCFFFFFF; GLASS_RIM = 0x24000000; HI = 0x14000000; HI_PRESS = 0x24000000; HI_RIM = 0x1F000000;
+      GLASS_TINT = 0x66FFFFFF; GLASS_RIM = 0xCCFFFFFF; HI = 0x14000000; HI_PRESS = 0x24000000; HI_RIM = 0x1F000000;
     }
     ACT = INK;
   }
@@ -193,17 +198,37 @@ public final class Ui {
     }
   }
 
-  /** Panel datar semi-transparan (tanpa blur) dengan garis tepi tipis. */
+  /**
+   * Panel kaca. Dua mode: (1) kaca buram real time — isi `source` di belakangnya diburamkan lalu diberi
+   * tint, kilau, dan tepi terang; (2) gradasi solid (opaque) dengan kilau kaca di atasnya.
+   */
   public static class Glass extends FrameLayout {
     public int tint = GLASS_TINT, rim = GLASS_RIM;
+    public View source;
+    public float blur = 0f;
+    public boolean gloss = false;
     private final float r;
-    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), stroke = new Paint(Paint.ANTI_ALIAS_FLAG), glow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rc = new RectF();
     private boolean grad;
     private int g1, g2, f1, f2, t1, t2;
-    private LinearGradient gShader;
-    private int gW, gc1, gc2;
+    private LinearGradient gShader, rimShader;
+    private int gW, gc1, gc2, rimC;
     private ValueAnimator gAnim;
+    private RenderNode node;
+
+    public Glass(Context c, View source, float radiusDp) {
+      super(c);
+      this.source = source;
+      r = dp(radiusDp);
+      setWillNotDraw(false);
+      setClipToOutline(true);
+      setOutlineProvider(new ViewOutlineProvider() {
+        @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), r); }
+      });
+      stroke.setStyle(Paint.Style.STROKE);
+      stroke.setStrokeWidth(dp(1.2f));
+    }
 
     /** Warnanya gradasi kiri-kanan (mengikuti cover lagu); berpindah halus saat lagu berganti. */
     public void setGradient(int a, int b, boolean animate) {
@@ -224,44 +249,68 @@ public final class Ui {
       gAnim.start();
     }
 
-    public Glass(Context c, View source, float radiusDp) {
-      super(c);
-      r = dp(radiusDp);
-      setWillNotDraw(false);
-      setClipToOutline(true);
-      setOutlineProvider(new ViewOutlineProvider() {
-        @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), r); }
-      });
-      stroke.setStyle(Paint.Style.STROKE);
-      stroke.setStrokeWidth(dp(1.2f));
-    }
-
     public void invalidateGlass() { invalidate(); }
 
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
       super.onSizeChanged(w, h, ow, oh);
+      node = null;
+      glow.setShader(new LinearGradient(0, 0, 0, h * 0.62f, 0x4DFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+      rimC = 0;
       invalidateOutline();
     }
 
     @Override protected void onDraw(Canvas c) {
-      rc.set(0, 0, getWidth(), getHeight());
+      int w = getWidth(), h = getHeight();
+      rc.set(0, 0, w, h);
       if (grad) {
-        if (gShader == null || gW != getWidth() || gc1 != g1 || gc2 != g2) {
-          gShader = new LinearGradient(0, 0, getWidth(), 0, g1, g2, Shader.TileMode.CLAMP);
-          gW = getWidth(); gc1 = g1; gc2 = g2;
+        if (gShader == null || gW != w || gc1 != g1 || gc2 != g2) {
+          gShader = new LinearGradient(0, 0, w, 0, g1, g2, Shader.TileMode.CLAMP);
+          gW = w; gc1 = g1; gc2 = g2;
         }
         fill.setShader(gShader);
         fill.setColor(0xFFFFFFFF);
         c.drawRoundRect(rc, r, r, fill);
         fill.setShader(null);
       } else {
+        if (blur > 0 && source != null && Build.VERSION.SDK_INT >= 31 && c.isHardwareAccelerated()) {
+          blurDraw(c, w, h);
+        } else if (blur > 0) {
+          fill.setColor(DARK ? 0xF01E1E20 : 0xF0F2F2F7);
+          c.drawRoundRect(rc, r, r, fill);
+        }
         fill.setColor(tint);
         c.drawRoundRect(rc, r, r, fill);
       }
+      if (gloss) c.drawRoundRect(rc, r, r, glow);
+      if (gloss && rimC != rim) {
+        rimC = rim;
+        rimShader = new LinearGradient(0, 0, w * 0.5f, h, rim, (rim & 0x00FFFFFF) | 0x33000000, Shader.TileMode.CLAMP);
+      }
+      stroke.setShader(gloss ? rimShader : null);
       stroke.setColor(rim);
       float s = stroke.getStrokeWidth() / 2f;
       rc.inset(s, s);
       c.drawRoundRect(rc, r - s, r - s, stroke);
+    }
+
+    private void blurDraw(Canvas c, int w, int h) {
+      if (node == null) {
+        node = new RenderNode("glass");
+        ColorMatrix cm = new ColorMatrix();
+        cm.setSaturation(1.5f);
+        RenderEffect sat = RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(cm));
+        RenderEffect bl = RenderEffect.createBlurEffect(dp(blur), dp(blur), Shader.TileMode.CLAMP);
+        node.setRenderEffect(RenderEffect.createChainEffect(sat, bl));
+      }
+      node.setPosition(0, 0, w, h);
+      int[] a = new int[2], b = new int[2];
+      getLocationInWindow(a);
+      source.getLocationInWindow(b);
+      RecordingCanvas rec = node.beginRecording(w, h);
+      rec.translate(b[0] - a[0], b[1] - a[1]);
+      source.draw(rec);
+      node.endRecording();
+      c.drawRenderNode(node);
     }
   }
 
@@ -279,8 +328,10 @@ public final class Ui {
     private float seg = 0, hiX = 0;
     private ValueAnimator anim;
 
-    public Nav(Context c, OnTab cb) {
-      super(c, null, H / 2f);
+    public Nav(Context c, View source, OnTab cb) {
+      super(c, source, H / 2f);
+      blur = 22f;
+      gloss = true;
       this.cb = cb;
       hi = new View(c);
       hiBg = new GradientDrawable();
@@ -407,14 +458,17 @@ public final class Ui {
     private float t = 0f, accum = 0f;
     private ValueAnimator anim;
 
-    public BottomBar(Context c, Nav.OnTab cb) {
+    public BottomBar(Context c, View source, Nav.OnTab cb) {
       super(c);
       setClipChildren(false);
       mini = new Glass(c, null, MINI_H / 2f);
+      mini.gloss = true;
       addView(mini, new FrameLayout.LayoutParams(MATCH, dp(MINI_H), Gravity.TOP | Gravity.START));
-      nav = new Nav(c, cb);
+      nav = new Nav(c, source, cb);
       addView(nav, new FrameLayout.LayoutParams(MATCH, dp(NAV_H), Gravity.BOTTOM));
-      home = new Glass(c, null, CIRCLE / 2f);
+      home = new Glass(c, source, CIRCLE / 2f);
+      home.blur = 22f;
+      home.gloss = true;
       Icon hi = new Icon(c, HOME_O, false);
       hi.stroke(1.9f);
       hi.setColor(INK);

@@ -177,7 +177,10 @@ public class MainActivity extends ComponentActivity {
     return i;
   }
 
-  private void refreshGlass() { }
+  /** Perbarui blur bar bawah secara real time saat isi di belakangnya berubah. */
+  private void refreshGlass() {
+    if (bar != null) { bar.nav.invalidateGlass(); bar.home.invalidateGlass(); }
+  }
 
   private void bars(boolean lightIcons) {
     WindowInsetsControllerCompat c = WindowCompat.getInsetsController(getWindow(), root);
@@ -284,7 +287,7 @@ public class MainActivity extends ComponentActivity {
       LinearLayout c = new LinearLayout(this);
       c.setOrientation(LinearLayout.VERTICAL);
       s.addView(c, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
-      s.setOnScrollChangeListener((v, x, y, ox, oy) -> { if (bar != null) bar.onScroll(y, oy); });
+      s.setOnScrollChangeListener((v, x, y, ox, oy) -> { if (bar != null) { bar.onScroll(y, oy); refreshGlass(); } });
       content.addView(s, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
       sv.put(t, s);
       col.put(t, c);
@@ -292,7 +295,7 @@ public class MainActivity extends ComponentActivity {
     buildSearch();
     sv.get("detail").setVisibility(View.GONE);
 
-    bar = new Ui.BottomBar(this, i -> { libOpen = null; showTab(TABS[i]); });
+    bar = new Ui.BottomBar(this, content, i -> { libOpen = null; showTab(TABS[i]); });
     nav = bar.nav;
     mini = bar.mini;
     root.addView(bar, new FrameLayout.LayoutParams(sw - dp(16), bar.totalHeight(), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
@@ -455,6 +458,7 @@ public class MainActivity extends ComponentActivity {
     HorizontalScrollView hs = new HorizontalScrollView(this);
     hs.setHorizontalScrollBarEnabled(false);
     hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
+    hs.setOnScrollChangeListener((v, x, y, ox, oy) -> refreshGlass());
     hs.addView(row);
     return hs;
   }
@@ -1367,8 +1371,8 @@ public class MainActivity extends ComponentActivity {
     mImg = cover("", 40);
     in.addView(mImg, lp(dp(51), dp(51)));
     bar.setCover(mImg);
-    mini.setGradient(0xF03A3A3E, 0xF02A2A2E, false);
-    mini.rim = 0x4DFFFFFF;
+    mini.setGradient(0xFF6A6A74, 0xFF4E4E58, false);
+    mini.rim = 0x99FFFFFF;
     LinearLayout t = new LinearLayout(this);
     t.setOrientation(LinearLayout.VERTICAL);
     mT = Ui.tv(this, "", 16, Color.WHITE, true);
@@ -2194,10 +2198,10 @@ public class MainActivity extends ComponentActivity {
     });
     va.start();
     mesh.setColors(meshCols);
-    int c1 = meshCols[0], c2 = meshCols[3];
+    int c1 = tone(meshCols[0], 0.58f, 0.80f), c2 = tone(meshCols[1], 0.42f, 0.64f);
     int dist = Math.abs(Color.red(c1) - Color.red(c2)) + Math.abs(Color.green(c1) - Color.green(c2)) + Math.abs(Color.blue(c1) - Color.blue(c2));
-    if (dist < 70) c2 = ColorUtils.blendARGB(c1, Color.BLACK, 0.5f);
-    mini.setGradient((c1 & 0x00FFFFFF) | 0xF0000000, (c2 & 0x00FFFFFF) | 0xF0000000, true);
+    if (dist < 70) c2 = ColorUtils.blendARGB(c1, Color.BLACK, 0.28f);
+    mini.setGradient(c1 | 0xFF000000, c2 | 0xFF000000, true);
   }
 
   private static String fmt(long ms) {

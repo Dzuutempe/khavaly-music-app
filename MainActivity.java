@@ -226,6 +226,7 @@ public class MainActivity extends ComponentActivity {
     if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
     buildUi();
     setContentView(root);
+    showLaunchAnimation();
     bars(Ui.DARK);
     new MediaController.Builder(this, new SessionToken(this, new ComponentName(this, PlayerService.class))).buildAsync();
     player.addListener(new Player.Listener() {
@@ -259,6 +260,41 @@ public class MainActivity extends ComponentActivity {
     showTab("home");
     ui.post(tick);
     if (player.getCurrentMediaItem() != null) syncSong();
+  }
+
+  /** Intro singkat berlatar hitam dengan animasi simbol musik, tanpa mengubah layout halaman. */
+  private void showLaunchAnimation() {
+    final FrameLayout splash = new FrameLayout(this);
+    splash.setBackgroundColor(Color.BLACK);
+    FrameLayout halo = new FrameLayout(this);
+    GradientDrawable ring = new GradientDrawable();
+    ring.setShape(GradientDrawable.OVAL);
+    ring.setColor(0xFF171719);
+    ring.setStroke(dp(1), 0x55FFFFFF);
+    halo.setBackground(ring);
+    FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(dp(112), dp(112), Gravity.CENTER);
+    splash.addView(halo, hp);
+    Ui.Icon mark = new Ui.Icon(this, Ui.NOTE, true);
+    mark.setColor(Color.WHITE);
+    halo.addView(mark, new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER));
+    TextView name = Ui.tv(this, "KHAVALY", 12, 0xCCFFFFFF, true);
+    name.setLetterSpacing(0.24f);
+    name.setGravity(Gravity.CENTER);
+    FrameLayout.LayoutParams np = new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.CENTER);
+    np.topMargin = dp(170);
+    splash.addView(name, np);
+    root.addView(splash, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+    halo.setScaleX(0.62f); halo.setScaleY(0.62f); halo.setAlpha(0f);
+    mark.setRotation(-18f);
+    halo.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(520)
+        .setInterpolator(new android.view.animation.OvershootInterpolator(0.8f)).start();
+    mark.animate().rotation(0f).setDuration(520).start();
+    name.setAlpha(0f);
+    name.animate().alpha(1f).setStartDelay(180).setDuration(380).start();
+    splash.animate().alpha(0f).setStartDelay(850).setDuration(360).withEndAction(() -> {
+      root.removeView(splash);
+      refreshGlass();
+    }).start();
   }
 
   @Override protected void onStop() { saveState(); Stats.save(); super.onStop(); }
@@ -348,7 +384,15 @@ public class MainActivity extends ComponentActivity {
     else if (t.equals("explore")) renderExplore();
     else if (t.equals("lib")) renderLib();
     else if (t.equals("me")) renderMe();
+    ScrollView page = sv.get(t);
+    if (page != null) {
+      page.setAlpha(0f);
+      page.setTranslationY(dp(10));
+      page.animate().alpha(1f).translationY(0f).setDuration(280)
+          .setInterpolator(new DecelerateInterpolator(1.8f)).start();
+    }
     bar.setCompact(false);
+    refreshGlass();
   }
 
   /** Halaman Kamu dibuka dari tombol profil di pojok kanan atas. */
@@ -417,8 +461,10 @@ public class MainActivity extends ComponentActivity {
   private View titleBar(String text, boolean profile) {
     LinearLayout r = new LinearLayout(this);
     r.setGravity(Gravity.CENTER_VERTICAL);
-    r.setPadding(dp(20), dp(14), dp(20), dp(6));
-    r.addView(Ui.tv(this, text, 34, Ui.INK, true), lp(0, Ui.WRAP, 1));
+    r.setPadding(dp(22), dp(20), dp(22), dp(10));
+    TextView heading = Ui.tv(this, text, 32, Ui.INK, true);
+    heading.setLetterSpacing(-0.035f);
+    r.addView(heading, lp(0, Ui.WRAP, 1));
     if (profile) {
       FrameLayout p = new FrameLayout(this);
       p.setBackground(Ui.round(Ui.CARD2, 20, 0, 0));
@@ -436,7 +482,8 @@ public class MainActivity extends ComponentActivity {
 
   private TextView secHeader(String text) {
     TextView h = Ui.tv(this, text, 21, Ui.INK, true);
-    h.setPadding(dp(20), dp(26), dp(20), dp(12));
+    h.setPadding(dp(22), dp(24), dp(22), dp(13));
+    h.setLetterSpacing(-0.015f);
     return h;
   }
 
@@ -466,7 +513,7 @@ public class MainActivity extends ComponentActivity {
   private View card(String art, String title, String sub, View.OnClickListener l) {
     LinearLayout cd = new LinearLayout(this);
     cd.setOrientation(LinearLayout.VERTICAL);
-    cd.addView(cover(art, 14), lp(dp(146), dp(146)));
+    cd.addView(cover(art, 18), lp(dp(150), dp(150)));
     TextView t = Ui.tv(this, title, 14, Ui.INK, true);
     t.setMaxLines(2); t.setEllipsize(TextUtils.TruncateAt.END);
     t.setPadding(dp(2), dp(8), dp(2), 0);
@@ -488,7 +535,7 @@ public class MainActivity extends ComponentActivity {
     for (int i = 0; i < list.size(); i++) {
       final int idx = i;
       Song s = list.get(i);
-      LinearLayout.LayoutParams p = lp(dp(146), Ui.WRAP);
+      LinearLayout.LayoutParams p = lp(dp(150), Ui.WRAP);
       p.rightMargin = dp(12);
       row.addView(card(s.art, s.title, s.artistClean(), v -> playList(list, idx)), p);
     }
@@ -529,7 +576,7 @@ public class MainActivity extends ComponentActivity {
       } else {
         v = card(a.art, a.name, a.artist, x -> pushDetail(() -> renderAlbum(a)));
       }
-      LinearLayout.LayoutParams p = hero ? lp(dp(290), dp(190)) : lp(dp(146), Ui.WRAP);
+      LinearLayout.LayoutParams p = hero ? lp(dp(290), dp(190)) : lp(dp(150), Ui.WRAP);
       p.rightMargin = dp(12);
       row.addView(v, p);
     }
@@ -689,8 +736,9 @@ public class MainActivity extends ComponentActivity {
     searchEt.setTextSize(15);
     searchEt.setSingleLine();
     searchEt.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-    searchEt.setBackground(Ui.round(Ui.CARD, 26, 0, 0));
-    searchEt.setPadding(dp(22), dp(14), dp(22), dp(14));
+    searchEt.setBackground(Ui.round(Ui.CARD2, 24, Ui.DARK ? 0x22FFFFFF : 0x18000000, 1));
+    searchEt.setPadding(dp(20), dp(15), dp(20), dp(15));
+    searchEt.setElevation(dp(2));
     searchEt.setOnEditorActionListener((v, a, e) -> { runSearch(v.getText().toString()); return true; });
     searchEt.addTextChangedListener(new TextWatcher() {
       @Override public void beforeTextChanged(CharSequence x, int a, int b, int c2) { }
@@ -705,7 +753,7 @@ public class MainActivity extends ComponentActivity {
     });
     searchEt.setOnFocusChangeListener((v, f) -> { if (f) loadSug(searchEt.getText().toString().trim()); });
     LinearLayout.LayoutParams l = lp(Ui.MATCH, Ui.WRAP);
-    l.setMargins(dp(20), 0, dp(20), dp(6));
+    l.setMargins(dp(22), dp(4), dp(22), dp(10));
     c.addView(searchEt, l);
     sugBox = new LinearLayout(this);
     sugBox.setOrientation(LinearLayout.VERTICAL);
@@ -2210,7 +2258,12 @@ public class MainActivity extends ComponentActivity {
   }
 
   private final Runnable tick = new Runnable() {
-    @Override public void run() { update(); ui.postDelayed(this, 250); }
+    @Override public void run() {
+      update();
+      // Re-capture the content behind translucent glass continuously, not only on touch.
+      refreshGlass();
+      ui.postDelayed(this, 250);
+    }
   };
 
   private void update() {

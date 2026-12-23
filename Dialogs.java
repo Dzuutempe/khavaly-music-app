@@ -37,8 +37,10 @@ public final class Dialogs {
     l.setOrientation(LinearLayout.VERTICAL);
     float r = Ui.dp(26);
     GradientDrawable bg = new GradientDrawable();
-    bg.setColor((Ui.CARD & 0x00FFFFFF) | 0xFA000000);
-    bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+    // Floating frosted-glass window; the OS blurs the live app content behind it.
+    bg.setColor(Ui.DARK ? 0xD91B1B1E : 0xDDF7F7FA);
+    bg.setCornerRadius(Ui.dp(28));
+    bg.setStroke(Ui.dp(1), Ui.DARK ? 0x35FFFFFF : 0x55FFFFFF);
     l.setBackground(bg);
     l.setPadding(Ui.dp(24), Ui.dp(22), Ui.dp(24), Math.max(insetB, Ui.dp(12)) + Ui.dp(10));
     l.addView(content, new LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
@@ -46,13 +48,24 @@ public final class Dialogs {
     sv.setVerticalScrollBarEnabled(false);
     sv.addView(l, new ViewGroup.LayoutParams(Ui.MATCH, Ui.WRAP));
     d.setContentView(sv);
+    sv.setAlpha(0f);
+    sv.setScaleX(0.94f);
+    sv.setScaleY(0.94f);
     Window w = d.getWindow();
     if (w != null) {
       w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-      w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-      w.setGravity(Gravity.BOTTOM);
-      w.setDimAmount(dim);
+      w.setLayout((int) (a.getResources().getDisplayMetrics().widthPixels * 0.90f), ViewGroup.LayoutParams.WRAP_CONTENT);
+      w.setGravity(Gravity.CENTER);
+      w.setDimAmount(Math.max(dim, 0.28f));
+      w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+      if (android.os.Build.VERSION.SDK_INT >= 31) {
+        w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+        WindowManager.LayoutParams attrs = w.getAttributes();
+        attrs.setBlurBehindRadius(Ui.dp(34));
+        w.setAttributes(attrs);
+      }
     }
+    d.setOnShowListener(v -> sv.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start());
     return d;
   }
 
